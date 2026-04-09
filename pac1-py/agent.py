@@ -310,7 +310,16 @@ def dispatch(vm: PcmRuntimeClientSync, cmd: BaseModel):
 
 
 def run_agent(model: str, harness_url: str, task_text: str) -> None:
-    client = OpenAI()
+    # PATCH (in-tree fork pending): route through BitGN's GPT-4.1 proxy when
+    # PROXY_BASE_URL/PROXY_API_KEY are set; fall back to default OpenAI otherwise.
+    # This keeps the file env-driven so the same code works for hosted OpenAI,
+    # the BitGN proxy, and a future Ollama target without further edits.
+    proxy_base = os.environ.get("PROXY_BASE_URL")
+    proxy_key = os.environ.get("PROXY_API_KEY")
+    if proxy_base and proxy_key:
+        client = OpenAI(base_url=proxy_base, api_key=proxy_key)
+    else:
+        client = OpenAI()
     vm = PcmRuntimeClientSync(harness_url)
     log = [
         {"role": "system", "content": system_prompt},
