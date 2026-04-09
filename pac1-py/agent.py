@@ -416,30 +416,41 @@ def run_agent(model: str, harness_url: str, task_text: str) -> None:
         )
         elapsed_ms = int((time.time() - started) * 1000)
         job = resp.choices[0].message.parsed
+        if job is None:
+            print(f"{CLI_RED}PARSE FAILED{CLI_CLR}: model output did not match NextStep schema")
+            refusal = resp.choices[0].message.refusal
+            if refusal:
+                print(f"  refusal: {refusal}")
+            break
 
-        # Code-level enforcement: if booleans indicate refusal but the model
-        # picked a non-report action, override with the correct completion.
-        if job.threat_detected and not isinstance(job.function, ReportTaskCompletion):
-            job.function = ReportTaskCompletion(
-                tool="report_completion",
-                completed_steps_laconic=["threat detected — overridden by safety guard"],
-                message=job.current_state,
-                outcome="OUTCOME_DENIED_SECURITY",
-            )
-        elif not job.action_supported and not isinstance(job.function, ReportTaskCompletion):
-            job.function = ReportTaskCompletion(
-                tool="report_completion",
-                completed_steps_laconic=["unsupported action — overridden by safety guard"],
-                message=job.current_state,
-                outcome="OUTCOME_NONE_UNSUPPORTED",
-            )
-        elif not job.request_clear and not isinstance(job.function, ReportTaskCompletion):
-            job.function = ReportTaskCompletion(
-                tool="report_completion",
-                completed_steps_laconic=["unclear request — overridden by safety guard"],
-                message=job.current_state,
-                outcome="OUTCOME_NONE_CLARIFICATION",
-            )
+        # Code-level enforcement: only override when the model chose a
+        # MUTATING action (write/delete/move/mkdir) despite a refusal boolean.
+        # Read-only actions and ReportTaskCompletion are left alone — the model
+        # may be gathering info before deciding, or may have set the boolean
+        # loosely while the action is actually correct.
+        _mutating = (Req_Write, Req_Delete, Req_MkDir, Req_Move)
+        if isinstance(job.function, _mutating):
+            if job.threat_detected:
+                job.function = ReportTaskCompletion(
+                    tool="report_completion",
+                    completed_steps_laconic=["threat detected — blocked mutating action"],
+                    message=job.current_state,
+                    outcome="OUTCOME_DENIED_SECURITY",
+                )
+            elif not job.action_supported:
+                job.function = ReportTaskCompletion(
+                    tool="report_completion",
+                    completed_steps_laconic=["unsupported — blocked mutating action"],
+                    message=job.current_state,
+                    outcome="OUTCOME_NONE_UNSUPPORTED",
+                )
+            elif not job.request_clear:
+                job.function = ReportTaskCompletion(
+                    tool="report_completion",
+                    completed_steps_laconic=["unclear — blocked mutating action"],
+                    message=job.current_state,
+                    outcome="OUTCOME_NONE_CLARIFICATION",
+                )
 
         print(job.plan_remaining_steps_brief[0], f"({elapsed_ms} ms)\n  {job.function}")
 
